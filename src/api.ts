@@ -87,6 +87,28 @@ export async function apiPost<T>(cfg: ClusterConfig, path: string, body?: unknow
   return res.json() as Promise<T>;
 }
 
+
+/** Redeem a pairing grant scanned from the admin console QR (FR-2). */
+export async function redeemPairing(payloadJson: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const payload = JSON.parse(payloadJson) as { e: string; i: string; s: string };
+    if (!payload.e || !payload.i || !payload.s) return { ok: false, error: 'QR is not a Latch pairing code' };
+    const res = await fetch(`${payload.e.replace(/\/+$/, '')}/pairing/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pairingId: payload.i, secret: payload.s, label: 'phone' }),
+      signal: AbortSignal.timeout(8000) as unknown as AbortSignal,
+    });
+    if (!res.ok) return { ok: false, error: res.status === 401 ? 'Grant invalid, expired, or already used' : `Cluster answered ${res.status}` };
+    const data = await res.json() as { token: string };
+    const cfg: ClusterConfig = { endpoint: payload.e, apiKey: data.token, authMode: 'operator' };
+    await saveConfig(cfg);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'pairing failed' };
+  }
+}
+
 // ---- offline queue (replayed through POST /sync when online) -----------------
 
 export async function loadQueue(): Promise<PendingAction[]> {

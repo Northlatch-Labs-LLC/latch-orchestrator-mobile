@@ -8,9 +8,10 @@ import {
   ActivityIndicator, Alert, FlatList, Pressable, RefreshControl,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import { requestApprovalGate } from '../src/biometric';
 import {
-  ClusterConfig, Task, apiGet, apiPost, enqueue, loadConfig, saveConfig, syncQueue, validateCredentials, DEFAULT_ENDPOINT,
+  ClusterConfig, Task, apiGet, apiPost, enqueue, loadConfig, redeemPairing, saveConfig, syncQueue, validateCredentials, DEFAULT_ENDPOINT,
 } from '../src/api';
 
 const C = {
@@ -28,6 +29,7 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (cfg: ClusterConfig) 
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [scanning, setScanning] = useState(false);
 
   const signIn = async () => {
     setBusy(true); setError('');
@@ -38,6 +40,18 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (cfg: ClusterConfig) 
     onSignedIn(cfg);
   };
 
+  if (scanning) {
+    return (
+      <PairScanner
+        onClose={() => setScanning(false)}
+        onDone={async (ok, err) => {
+          setScanning(false);
+          if (ok) onSignedIn(await loadConfig());
+          else setError(err ?? 'pairing failed');
+        }}
+      />
+    );
+  }
   return (
     <View style={[s.fill, s.center, s.pad]}>
       <View style={s.logo}><Text style={s.logoText}>L</Text></View>
@@ -52,9 +66,52 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (cfg: ClusterConfig) 
       <TextInput style={s.input} value={token} onChangeText={setToken}
         autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="orch_…" placeholderTextColor={C.dim} />
       {error !== '' && <Text style={s.error}>{error}</Text>}
-      <Pressable style={[s.primary, busy && s.disabled]} onPress={signIn} disabled={busy}>
+      <Pressable style={[s.primary, busy && s.disabled]} onPress={() => setScanning(true)} disabled={busy}>
+        <Text style={s.primaryText}>Scan pairing QR</Text>
+      </Pressable>
+      <Text style={[s.monoDim, { marginTop: 12 }]}>or type the token manually</Text>
+      <Pressable style={[s.chip, { marginTop: 8, alignSelf: 'stretch', alignItems: 'center', paddingVertical: 12 }]} onPress={signIn} disabled={busy}>
         {busy ? <ActivityIndicator color="#020617" /> : <Text style={s.primaryText}>Sign in</Text>}
       </Pressable>
+    </View>
+  );
+}
+
+
+// ---- Pairing QR scanner ----------------------------------------------------------
+
+function PairScanner({ onDone, onClose }: { onDone: (ok: boolean, error?: string) => void; onClose: () => void }) {
+  const [permission, requestPermission] = useCameraPermissions();
+  const handled = React.useRef(false);
+  if (!permission) return <View style={[s.fill, s.center]}><ActivityIndicator color={C.accent} /></View>;
+  if (!permission.granted) {
+    return (
+      <View style={[s.fill, s.center, s.pad]}>
+        <Text style={s.monoDim}>Camera access is required to scan the pairing QR.</Text>
+        <Pressable style={s.primary} onPress={requestPermission}><Text style={s.primaryText}>Grant camera</Text></Pressable>
+        <Pressable style={[s.chip, { marginTop: 10 }]} onPress={onClose}><Text style={s.chipText}>Back</Text></Pressable>
+      </View>
+    );
+  }
+  const scan = async (data: string) => {
+    const r = await redeemPairing(data);
+    onDone(r.ok, r.error);
+  };
+  return (
+    <View style={s.fill}>
+      <View style={s.header}>
+        <Pressable onPress={onClose}><Text style={s.link}>← Back</Text></Pressable>
+        <Text style={s.monoDim}>SCAN PAIRING QR (admin → Pairing)</Text>
+      </View>
+      <CameraView
+        style={{ flex: 1 }}
+        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+        onBarcodeScanned={({ data }) => {
+          if (handled.current) return;
+          handled.current = true;
+          scan(data);
+        }}
+      />
     </View>
   );
 }
