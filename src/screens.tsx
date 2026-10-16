@@ -141,9 +141,10 @@ export function DashboardScreen({ cfg, onOpenTask, onNewTask, onAccount }: {
   const ref = useRef(refresh);
   useEffect(() => { ref.current = refresh; }, [refresh]);
   useEffect(() => {
-    refresh();
-    const iv = setInterval(() => ref.current(), 5000);
-    return () => clearInterval(iv);
+    const tick = () => ref.current();
+    const first = setTimeout(tick, 0);
+    const iv = setInterval(tick, 5000);
+    return () => { clearTimeout(first); clearInterval(iv); };
   }, []);
 
   const item = ({ item: t }: { item: Task }) => (
@@ -313,7 +314,7 @@ export function NewTaskScreen({ cfg, onDone, onCancel }: {
     try {
       const t = await apiPost<Task>(cfg, '/tasks', { title: title.trim(), objective: objective.trim(), priority: 'p1', harnessType: 'code' });
       onDone(t);
-    } catch (e) {
+    } catch {
       // offline: queue for sync replay, keep moving
       await enqueue({ type: 'create_task', payload: { id: `local-${Date.now()}`, title: title.trim(), objective: objective.trim(), prompt: '', priority: 'p1', harnessType: 'code' } });
       Alert.alert('Queued offline', 'Task will sync when the cluster is reachable.');
